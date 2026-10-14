@@ -1,0 +1,102 @@
+# Módulo 6 — Sistema de clima y control en la nube (GitHub Actions).
+#
+# Qué hace: corre ejecutar_sistema.py en modo continuo (una ronda cada
+# 5 minutos, igual que en la PC) durante 5,5 horas, porque GitHub corta cada
+# trabajo a las 6 horas. Para que el sistema no se detenga, cada ejecución
+# deja anotada la siguiente apenas arranca (relevo): queda "en espera" y
+# empieza en cuanto termina la actual. Un cron cada hora es la red de
+# seguridad por si el relevo se pierde.
+#
+# Las claves NO están en este archivo: se leen de los Secrets del repositorio
+# (Settings -> Secrets and variables -> Actions).
+
+name: Sistema de clima y control
+
+on:
+  # Red de seguridad: cada hora, a los 17 minutos (lejos de la hora en punto,
+  # cuando GitHub tiene más demora). Si ya hay una ejecución corriendo, esta
+  # queda en espera por el grupo de concurrencia de abajo.
+  schedule:
+    - cron: "17 * * * *"
+  # Relevo (lo dispara la propia ejecución) y arranque manual desde la pestaña Actions
+  workflow_dispatch:
+
+# Nunca dos ejecuciones a la vez: la nueva espera a que termine la actual.
+# Si ya había otra esperando, GitHub cancela la más vieja y deja la nueva
+# (por eso en la pestaña Actions aparecen ejecuciones "canceladas": es normal).
+concurrency:
+  group: sistema-clima-control
+  cancel-in-progress: false
+
+permissions:
+  contents: read      # leer el código
+  actions: write      # dejar anotado el relevo (workflow_dispatch)
+
+jobs:
+  sistema:
+    runs-on: ubuntu-latest
+    # 5,5 h de rondas + instalación + espera inicial: queda margen antes del
+    # corte de GitHub (6 h)
+    timeout-minutes: 350
+    env:
+      TZ: America/Argentina/Buenos_Aires   # los mensajes del registro en hora argentina
+      PYTHONUNBUFFERED: "1"                # los mensajes aparecen en el registro al momento
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Dejar anotado el relevo
+        # La próxima ejecución queda en espera y arranca cuando esta termine.
+        # Si esto falla, el sistema corre igual (queda el cron como respaldo).
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sistema.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Recuperar el respaldo de lecturas pendientes
+        # datos/ guarda lecturas_pendientes.jsonl si Supabase no respondió.
+        # Se recupera el de la ejecución anterior (la caché más reciente).
+        uses: actions/cache/restore@v4
+        with:
+          path: datos
+          key: respaldo-${{ github.run_id }}
+          restore-keys: respaldo-
+
+      - name: Correr el sistema (5,5 horas)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+        run: python ejecutar_sistema.py --max-horas 5.5
+
+      - name: Si falló al arrancar, esperar antes de terminar
+        # Si el sistema no pudo arrancar (por ejemplo, Supabase caído), el
+        # relevo arrancaría enseguida y fallaría otra vez. Esperando 4 minutos
+        # se reintenta a un ritmo parecido al de las rondas.
+        if: failure()
+        run: sleep 240
+
+      - name: Guardar el respaldo de lecturas pendientes
+        # Siempre (aunque haya fallado), para que la próxima ejecución reciba
+        # el estado actual. La marca hace que la carpeta exista aunque no haya
+        # pendientes: así nunca se recupera un respaldo viejo ya subido.
+        if: always()
+        run: |
+          mkdir -p datos
+          date --iso-8601=seconds > datos/ultima_ejecucion.txt
+
+      - name: Subir el respaldo a la caché
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: datos
+          key: respaldo-${{ github.run_id }}-${{ github.run_attempt }}
