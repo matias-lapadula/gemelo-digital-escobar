@@ -10,7 +10,9 @@ Uso:
       --actualizar-limite  vuelve a descargar el límite del partido desde Overpass
 
 Es una consulta ÚNICA, no recurrente (decisión del autor): una vez guardado el
-resultado, el dashboard solo lee la tabla y no necesita Earth Engine.
+resultado, queda en la tabla linea_base_satelital y no se vuelve a consultar
+Earth Engine. Desde el 12/10/2026 el dashboard no muestra esta tabla: la línea
+base se presenta en la tesis como punto de referencia.
 """
 
 import argparse
