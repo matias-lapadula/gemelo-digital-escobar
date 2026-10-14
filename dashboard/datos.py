@@ -15,6 +15,7 @@ Qué hace este archivo:
     El dashboard NUNCA escribe en la base.
 """
 
+import logging
 import os
 from datetime import datetime
 
@@ -23,8 +24,19 @@ import streamlit as st
 from dotenv import load_dotenv
 from supabase import Client, create_client
 
+from control import parametros as P
 from control.horario import ZONA
 from control.logica import grupo_de
+
+# Registro de la app (en Streamlit Cloud: "Manage app" → registro). Se usa para
+# avisar, sin mostrarlo en pantalla, cuando un indicador vuelve al método viejo.
+registro = logging.getLogger("gemelo.dashboard")
+if not registro.handlers:
+    _manejador = logging.StreamHandler()
+    _manejador.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    registro.addHandler(_manejador)
+    registro.setLevel(logging.INFO)
+    registro.propagate = False
 
 # Filas por pedido (límite habitual de la API de Supabase)
 FILAS_POR_PAGINA = 1000
@@ -316,3 +328,154 @@ def lecturas_indicadores() -> pd.DataFrame:
                                      "nubosidad_pct", "condicion_id"])
     df["consultado_en"] = _a_hora_local(df["consultado_en"])
     return df
+
+
+# ---------------------------------------------------------------------------
+# Lecturas livianas de los indicadores (Módulo 6, 14/10/2026)
+#
+# Antes, cada 10 minutos se releían completas decisiones_control y
+# lecturas_clima (decenas de miles de filas, cada vez más). Ahora cada
+# indicador pide solo lo que necesita. Los cálculos siguen siendo las mismas
+# funciones de dashboard/estado.py y del control; las funciones de arriba
+# (energia_acumulada_filas, decisiones_indicadores, lecturas_indicadores)
+# quedan como método viejo, para la vuelta atrás y para verificar_indicadores.py.
+# ---------------------------------------------------------------------------
+VISTA_ENERGIA = "resumen_energia_acumulada"     # sql/resumen_energia_acumulada.sql
+LECTURAS_POR_PEDIDO_IN = 300                    # ids por pedido en los filtros "in"
+TOLERANCIA_TOPE = 1e-9                          # la misma de estado.cumplimiento_vial()
+
+
+@st.cache_data(ttl=CACHE_ACUMULADO_S, show_spinner=False)
+def energia_acumulada_resumen() -> tuple[dict, pd.DataFrame] | None:
+    """
+    Acumulado de energía en dos partes, o None si no se pudo (el dashboard
+    vuelve entonces al método viejo y lo anota en el registro):
+      1. la vista resumen_energia_acumulada: una fila con las sumas de todas
+         las rondas con columna "ronda" (Supabase hace la suma);
+      2. las filas con luces encendidas SIN columna "ronda" (anteriores al
+         Módulo 5): son pocas, no crecen, y se calculan en Python con la
+         reconstrucción de rondas de siempre.
+    """
+    try:
+        if not existe_columna_ronda():
+            raise RuntimeError("decisiones_control todavía no tiene la columna 'ronda'")
+        filas = cliente().table(VISTA_ENERGIA).select("*").execute().data
+        if len(filas) != 1:
+            raise RuntimeError(f"la vista devolvió {len(filas)} filas (se esperaba 1)")
+        resumen = filas[0]
+        sin_ronda = _paginado(lambda: cliente().table("decisiones_control")
+                              .select(_columnas_acumulado())
+                              .eq("luces_encendidas", True).is_("ronda", "null").order("id"))
+    except Exception as error:
+        registro.warning("Acumulado de energía: se usa el método viejo (lee todas las filas) "
+                         "porque la vista %s no está disponible: %s: %s",
+                         VISTA_ENERGIA, type(error).__name__, error)
+        return None
+    resumen = {
+        "filas": int(resumen["filas"]),
+        "nominal_kw_suma": float(resumen["nominal_kw_suma"]),
+        "estimada_kw_suma": float(resumen["estimada_kw_suma"]),
+        "desde": (_a_hora_local(pd.Series([resumen["desde"]])).iloc[0]
+                  if resumen.get("desde") is not None else None),
+    }
+    return resumen, _filas_acumulado(sin_ronda)
+
+
+def _filas_acumulado(filas: list[dict]) -> pd.DataFrame:
+    """Mismo formato que energia_acumulada_filas() (filas → DataFrame)."""
+    df = pd.DataFrame(filas)
+    if df.empty:
+        return pd.DataFrame(columns=["zona_id", "ronda", "luces_encendidas", "potencia_nominal_kw",
+                                     "potencia_estimada_kw", "calculado_en"])
+    df["calculado_en"] = _a_hora_local(df["calculado_en"])
+    if "ronda" in df and df["ronda"].notna().any():
+        df["ronda"] = _a_hora_local(df["ronda"])
+    else:
+        df["ronda"] = pd.Series(pd.NaT, index=df.index, dtype=f"datetime64[ns, {ZONA.key}]")
+    for col in ("potencia_nominal_kw", "potencia_estimada_kw"):
+        df[col] = pd.to_numeric(df[col])
+    df["luces_encendidas"] = df["luces_encendidas"].astype(bool)
+    return df
+
+
+def filtro_candidatas_criticas() -> str:
+    """
+    Filtro previo de "Respuesta crítica": las lecturas que PODRÍAN activar el
+    protocolo de seguridad. Es un conjunto más amplio que el de
+    control.logica._chequeo_seguridad(), que sigue siendo la que decide (la
+    prueba test_indicadores_livianos lo garantiza para todos los códigos).
+    Una lectura queda afuera solo si es exitosa, está completa, tiene
+    visibilidad ≥ P4 y un código que no está en P6: esas nunca son críticas.
+    """
+    codigos = ",".join(str(c) for c in sorted(P.CODIGOS_CRITICOS))
+    return ",".join([
+        "exito.is.false", "exito.is.null",
+        "visibilidad_m.is.null", "nubosidad_pct.is.null", "condicion_id.is.null",
+        f"visibilidad_m.lt.{P.VISIBILIDAD_MINIMA_SEGURIDAD_M}",
+        f"condicion_id.in.({codigos})",
+    ])
+
+
+@st.cache_data(ttl=CACHE_ACUMULADO_S, show_spinner=False)
+def lecturas_candidatas_criticas() -> pd.DataFrame:
+    """Solo las lecturas que podrían ser críticas (mismo formato que lecturas_indicadores)."""
+    filas = _paginado(lambda: cliente().table("lecturas_clima")
+                      .select("id, zona_id, consultado_en, exito, visibilidad_m, nubosidad_pct, condicion_id")
+                      .or_(filtro_candidatas_criticas())
+                      .order("id"))
+    df = pd.DataFrame(filas)
+    if df.empty:
+        return pd.DataFrame(columns=["id", "zona_id", "consultado_en", "exito", "visibilidad_m",
+                                     "nubosidad_pct", "condicion_id"])
+    df["consultado_en"] = _a_hora_local(df["consultado_en"])
+    return df
+
+
+def decisiones_de_lecturas(ids_lecturas: list[int]) -> pd.DataFrame:
+    """Las decisiones que usaron esas lecturas (para saber en qué terminó cada una)."""
+    filas = []
+    ids = sorted({int(i) for i in ids_lecturas})
+    for inicio in range(0, len(ids), LECTURAS_POR_PEDIDO_IN):
+        tramo = ids[inicio:inicio + LECTURAS_POR_PEDIDO_IN]
+        filas += _paginado(lambda: cliente().table("decisiones_control")
+                           .select("id, calculado_en, lectura_id, modo")
+                           .in_("lectura_id", tramo).order("id"))
+    df = pd.DataFrame(filas)
+    if df.empty:
+        return pd.DataFrame(columns=["id", "calculado_en", "lectura_id", "modo"])
+    df["calculado_en"] = _a_hora_local(df["calculado_en"])
+    return df
+
+
+def _contar(consulta) -> int:
+    """Cantidad de filas de una consulta, sin traerlas (la cuenta Supabase)."""
+    return consulta.limit(1).execute().count or 0
+
+
+def _maximo(columna: str):
+    filas = (cliente().table("decisiones_control").select(columna)
+             .not_.is_(columna, "null").order(columna, desc=True).limit(1).execute().data)
+    return float(filas[0][columna]) if filas else None
+
+
+@st.cache_data(ttl=CACHE_ACUMULADO_S, show_spinner=False)
+def resumen_cumplimiento(tope_principales: float, tope_locales: float) -> dict:
+    """
+    Lo que necesita "Cumplimiento vial", calculado por Supabase sin traer filas:
+    cantidad de decisiones, atenuación máxima de cada grupo, cuántas filas
+    superan algún tope (la misma comparación que estado.cumplimiento_vial(),
+    con la misma tolerancia) y la fecha de la primera decisión.
+    """
+    tabla = lambda: cliente().table("decisiones_control")  # noqa: E731
+    filas = _contar(tabla().select("id", count="exact"))
+    excesos = _contar(tabla().select("id", count="exact").or_(
+        f"atenuacion_principales_pct.gt.{tope_principales + TOLERANCIA_TOPE!r},"
+        f"atenuacion_locales_pct.gt.{tope_locales + TOLERANCIA_TOPE!r}"))
+    primera = tabla().select("calculado_en").order("calculado_en").limit(1).execute().data
+    return {
+        "filas": filas,
+        "max_principales": _maximo("atenuacion_principales_pct"),
+        "max_locales": _maximo("atenuacion_locales_pct"),
+        "excesos": excesos,
+        "desde": _a_hora_local(pd.Series([primera[0]["calculado_en"]])).iloc[0] if primera else None,
+    }

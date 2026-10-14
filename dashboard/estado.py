@@ -334,6 +334,25 @@ def energia(df: pd.DataFrame) -> Energia:
     return Energia(nominal, estimada, ahorro, pct, len(encendidas))
 
 
+def energia_acumulada(resumen: dict, filas_sin_ronda: pd.DataFrame) -> tuple[Energia, object]:
+    """
+    Acumulado de energía desde el inicio, en dos partes (Módulo 6):
+      - resumen: las sumas de la vista resumen_energia_acumulada (filas con
+        columna "ronda", una por zona y ronda, ya sumadas por Supabase);
+      - filas_sin_ronda: las filas viejas sin columna "ronda", que se cuentan
+        con energia() (reconstrucción de rondas, una fila por zona y ronda).
+    Devuelve (Energia, fecha de la primera fila con luces) y da lo mismo que
+    energia() con todas las filas, porque las rondas de una parte nunca
+    coinciden con las de la otra.
+    """
+    vieja = energia(filas_sin_ronda)
+    nominal = resumen["nominal_kw_suma"] * HORAS_POR_RONDA + vieja.nominal_kwh
+    estimada = resumen["estimada_kw_suma"] * HORAS_POR_RONDA + vieja.estimada_kwh
+    ahorro = nominal - estimada
+    pct = 100 * ahorro / nominal if nominal > 0 else None
+    return Energia(nominal, estimada, ahorro, pct, resumen["filas"] + vieja.filas), resumen["desde"]
+
+
 @dataclass
 class Cobertura:
     pct: float                 # % registrado / esperado (con tolerancia de una ronda)
@@ -846,14 +865,32 @@ class CumplimientoVial:
         return self.excesos == 0
 
 
+def topes_viales() -> tuple[float, float]:
+    """Topes de atenuación (principales, locales): el de P9 por grupo, nunca más que P8."""
+    return (min(P.ATENUACION_MAXIMA_POR_GRUPO_PCT["principales"], P.ATENUACION_MAXIMA_ABSOLUTA_PCT),
+            min(P.ATENUACION_MAXIMA_POR_GRUPO_PCT["locales"], P.ATENUACION_MAXIMA_ABSOLUTA_PCT))
+
+
+def cumplimiento_desde_resumen(resumen: dict) -> CumplimientoVial:
+    """
+    "Cumplimiento vial" con los números que ya calculó Supabase
+    (datos.resumen_cumplimiento): da lo mismo que cumplimiento_vial() con
+    todas las filas (Módulo 6).
+    """
+    tope_p, tope_l = topes_viales()
+    if resumen["filas"] == 0:
+        return CumplimientoVial(None, None, tope_p, tope_l, 0, 0)
+    return CumplimientoVial(resumen["max_principales"], resumen["max_locales"], tope_p, tope_l,
+                            resumen["excesos"], resumen["filas"])
+
+
 def cumplimiento_vial(decisiones: pd.DataFrame) -> CumplimientoVial:
     """
     "Cumplimiento vial" (Cap. 2): la máxima atenuación registrada en
     decisiones_control frente a los topes de P8 (absoluto) y P9 (por tipo de
     vía). Cuenta las filas que superaron algún tope.
     """
-    tope_p = min(P.ATENUACION_MAXIMA_POR_GRUPO_PCT["principales"], P.ATENUACION_MAXIMA_ABSOLUTA_PCT)
-    tope_l = min(P.ATENUACION_MAXIMA_POR_GRUPO_PCT["locales"], P.ATENUACION_MAXIMA_ABSOLUTA_PCT)
+    tope_p, tope_l = topes_viales()
     if decisiones.empty:
         return CumplimientoVial(None, None, tope_p, tope_l, 0, 0)
     p = pd.to_numeric(decisiones["atenuacion_principales_pct"])

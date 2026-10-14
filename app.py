@@ -46,6 +46,7 @@ from dashboard import datos as D  # noqa: E402
 from dashboard import estado as E  # noqa: E402
 from dashboard import estilos as S  # noqa: E402
 from dashboard import graficos as G  # noqa: E402
+from dashboard import indicadores as IND  # noqa: E402
 from dashboard import mapa as M  # noqa: E402
 from dashboard import simulador as SIM  # noqa: E402
 from dashboard import ui  # noqa: E402
@@ -414,11 +415,9 @@ def panel_estado() -> None:
     noche = D.decisiones_entre(desde, hasta, vigencia.ultima)
     en_noche = E.energia(noche)
     cobertura = E.cobertura_noche(noche, ZONAS, FECHA_NOCHE, ahora)
-    filas_acum = D.energia_acumulada_filas()
-    acumulado = E.energia(filas_acum)
+    acumulado, primera_acum = IND.acumulado_total()
     # El acumulado es desde la primera decisión registrada con luces encendidas (C8)
-    desde_acum = (f"desde {filas_acum['calculado_en'].min():%d/%m}" if not filas_acum.empty
-                  else "sin datos")
+    desde_acum = f"desde {primera_acum:%d/%m}" if primera_acum is not None else "sin datos"
     tip_noche = ("Ahorro de la noche sobre las rondas registradas: energía tradicional (100 %) menos la del "
                  f"gemelo digital, contando {int(E.HORAS_POR_RONDA * 60)} minutos por ronda. Las horas sin "
                  "rondas no se estiman: se excluyen y se informan como 'Registrado'.")
@@ -482,11 +481,7 @@ def panel_estado() -> None:
 @st.cache_data(ttl=600, show_spinner=False)
 def indicadores_cap2() -> tuple:
     """Respuesta crítica y Cumplimiento vial (Cap. 2), con todo el historial (C2)."""
-    decisiones = D.decisiones_indicadores()
-    lecturas = D.lecturas_indicadores()
-    desde = decisiones["calculado_en"].min() if not decisiones.empty else None
-    return (E.respuesta_critica(lecturas, decisiones, D.zonas()),
-            E.cumplimiento_vial(decisiones), desde)
+    return IND.indicadores_cap2()
 
 
 def celdas_indicadores() -> list[tuple]:
