@@ -1,0 +1,25 @@
+# Credenciales: nunca se suben al repositorio
+.env
+
+# Caché local de la respuesta cruda de Overpass (se regenera con --actualizar)
+datos/
+
+# Archivos generados por Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Credenciales de Streamlit (Módulo 5/6): solo se sube el .example
+.streamlit/secrets.toml
+
+# Módulo 6: archivos que no van al repositorio público (decisión del autor, 14/10/2026)
+# Tesis en PDF, capturas del prototipo, pedidos de cambios y archivos a borrar
+*.pdf
+Mockups/
+PASO_*.md
+_to_delete/
+# Notas de trabajo del autor: quedan en su PC, no en el repositorio
+CLAUDE.md
+REGISTRO_DESARROLLO.md
+GUIA_DASHBOARD.md

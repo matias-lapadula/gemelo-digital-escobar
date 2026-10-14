@@ -1,0 +1,12 @@
+requests
+shapely
+pyproj
+supabase
+python-dotenv
+astral
+tzdata
+earthengine-api
+# Versiones exactas con las que se probó el dashboard (E5)
+streamlit==1.64.0
+plotly==7.1.0
+pandas

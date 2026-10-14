@@ -1,0 +1,18 @@
+# Tema oscuro del dashboard (colores tomados del prototipo de Emergent).
+# Los colores de los datos (mapa, curvas) están en dashboard/config.py.
+[theme]
+base = "dark"
+primaryColor = "#22C08A"
+backgroundColor = "#090A0C"
+secondaryBackgroundColor = "#11141B"
+textColor = "#E6E8EB"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+# Sirve los archivos de la carpeta static/ (tipografías del diseño), sin internet
+enableStaticServing = true
