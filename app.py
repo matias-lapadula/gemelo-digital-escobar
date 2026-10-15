@@ -629,7 +629,7 @@ def pestania_operacion() -> None:
                     "Curva de consumo nocturno", sub,
                     f'<span class="insignia">Ahorro de la noche: {E.num(en_noche.ahorro_pct)} %</span>'),
                     unsafe_allow_html=True)
-                st.plotly_chart(G.figura_curva(E.curva_por_ronda(noche)), config=CFG_GRAF,
+                st.plotly_chart(G.figura_curva(E.curva_por_ronda(noche, len(ZONAS))), config=CFG_GRAF,
                                 height="stretch", key="curva")
                 st.markdown(ui.pie3([
                     ("Tradicional", E.num(en_noche.nominal_kwh, 0), "kWh", False),

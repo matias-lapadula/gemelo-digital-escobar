@@ -57,6 +57,13 @@ def _momento_corte(curva: pd.DataFrame):
     return corte if corte <= fin else None
 
 
+def _linea_motivo(curva: pd.DataFrame) -> np.ndarray:
+    """Línea "Motivo: …" del tooltip (con su salto de línea), o vacío si no hay."""
+    if "motivo" not in curva:
+        return np.full(len(curva), "", dtype=object)
+    return np.array([f"<br>{m}" if isinstance(m, str) and m else "" for m in curva["motivo"]], dtype=object)
+
+
 def figura_curva(curva: pd.DataFrame, alto: int | None = None) -> go.Figure:
     """curva: columnas ronda, estimada_kw, nominal_kw, zonas (ver estado.curva_por_ronda)."""
     pct = 100 * curva["estimada_kw"] / curva["nominal_kw"]
@@ -74,9 +81,9 @@ def figura_curva(curva: pd.DataFrame, alto: int | None = None) -> go.Figure:
         # Área del ahorro entre las dos líneas, más visible en un proyector (punto 18)
         fill="tonexty", fillcolor="rgba(34,192,138,0.22)",
         connectgaps=False,
-        customdata=np.stack([curva["estimada_kw"], curva["zonas"], 100 - pct], axis=-1),
+        customdata=np.stack([curva["estimada_kw"], curva["zonas"], 100 - pct, _linea_motivo(curva)], axis=-1),
         hovertemplate="%{y:,.1f} % · %{customdata[0]:,.1f} kW · %{customdata[1]} zonas"
-                      "<br>Ahorro: %{customdata[2]:,.1f} %<extra>Gemelo digital</extra>",
+                      "<br>Ahorro: %{customdata[2]:,.1f} %%{customdata[3]}<extra>Gemelo digital</extra>",
     ))
     piso = 100 - P.ATENUACION_MAXIMA_ABSOLUTA_PCT   # 50 %: menor potencia posible (P8)
     fig.update_layout(hovermode="x unified")

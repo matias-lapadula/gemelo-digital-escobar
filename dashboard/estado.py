@@ -267,16 +267,47 @@ def asignar_rondas(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def curva_por_ronda(df: pd.DataFrame) -> pd.DataFrame:
+# Con más motivos que este número, el tooltip de la curva pone uno por línea
+# (así no se sale del gráfico en 1366×768). Valor de visualización.
+MOTIVOS_EN_UNA_LINEA = 2
+
+
+def motivos_de_la_ronda(filas: pd.DataFrame, total_zonas: int | None = None) -> str:
+    """
+    Texto del tooltip de la curva con el motivo de las zonas de UNA ronda, en
+    palabras (los mismos nombres de la franja y de la tabla de zonas) y en
+    cuántas zonas: "Motivo: clima favorable en 5 zonas, neblina en 2 zonas".
+    filas: las filas con luces encendidas de esa ronda. Si una zona aparece dos
+    veces (fila duplicada), cuenta la última, igual que la energía.
+    total_zonas: zonas del partido; si un solo motivo las cubre a todas, dice
+    "en las 7 zonas". Solo visualización: no cambia ningún cálculo.
+    """
+    if filas.empty or "motivo" not in filas:
+        return ""
+    ultimas = filas.sort_values("calculado_en").drop_duplicates(subset=["zona_id"], keep="last")
+    cuenta = ultimas["motivo"].map(lambda m: nombre_motivo(m).lower()).value_counts()
+    orden = sorted(cuenta.items(), key=lambda par: (-par[1], par[0]))
+    if len(orden) == 1 and total_zonas and orden[0][1] == total_zonas:
+        return f"Motivo: {orden[0][0]} en las {total_zonas} zonas"
+    partes = [f"{nombre} en {n} {'zona' if n == 1 else 'zonas'}" for nombre, n in orden]
+    if len(partes) > MOTIVOS_EN_UNA_LINEA:
+        return "Motivo:<br>" + "<br>".join(f"· {p}" for p in partes)
+    return "Motivo: " + ", ".join(partes)
+
+
+def curva_por_ronda(df: pd.DataFrame, total_zonas: int | None = None) -> pd.DataFrame:
     """
     Suma por ronda la potencia estimada y la nominal de las zonas con luces
     encendidas. Si entre dos rondas pasó más que el intervalo más el atraso
     que el sistema ya considera "pausa" (ATRASO_PARA_AVISO_S), se inserta un
-    hueco para que la línea se corte (D12).
+    hueco para que la línea se corte (D12). La columna "motivo" es solo el
+    texto del tooltip (motivos_de_la_ronda); los números no dependen de ella.
     """
     encendidas = df[df["luces_encendidas"]]
     if encendidas.empty:
-        return pd.DataFrame(columns=["ronda", "estimada_kw", "nominal_kw", "zonas"])
+        return pd.DataFrame(columns=["ronda", "estimada_kw", "nominal_kw", "zonas", "motivo"])
+    motivos = {ronda: motivos_de_la_ronda(grupo, total_zonas)
+               for ronda, grupo in encendidas.groupby("ronda_efectiva")}
     curva = (
         encendidas.groupby("ronda_efectiva")
         .agg(estimada_kw=("potencia_estimada_kw", "sum"),
@@ -286,12 +317,13 @@ def curva_por_ronda(df: pd.DataFrame) -> pd.DataFrame:
         .rename(columns={"ronda_efectiva": "ronda"})
         .sort_values("ronda")
     )
+    curva["motivo"] = curva["ronda"].map(motivos)
     filas = []
     anterior = None
     for fila in curva.to_dict("records"):
         if anterior is not None and fila["ronda"] - anterior > HUECO_ENTRE_RONDAS:
             filas.append({"ronda": anterior + (fila["ronda"] - anterior) / 2,
-                          "estimada_kw": None, "nominal_kw": None, "zonas": None})
+                          "estimada_kw": None, "nominal_kw": None, "zonas": None, "motivo": None})
         filas.append(fila)
         anterior = fila["ronda"]
     return pd.DataFrame(filas)
