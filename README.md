@@ -19,3 +19,5 @@ En la nube, la consulta del clima y el control se ejecutan en GitHub Actions y e
 ## Fuentes de datos y licencias
 
 Cartografía © colaboradores de OpenStreetMap (ODbL). Mapa base © CARTO. Factor de emisión de CO₂: Secretaría de Energía de la Nación, «Cálculo del Factor de Emisión de CO2 de la Red Argentina de Energía Eléctrica» (CC BY 4.0). Datos históricos de nubosidad: Open-Meteo (CC BY 4.0). Tipografías Space Grotesk y JetBrains Mono (SIL Open Font License).
+
+Código fuente: © 2026 Matías La Padula. Todos los derechos reservados. Prohibida su reproducción, distribución o uso comercial sin autorización expresa del autor.
